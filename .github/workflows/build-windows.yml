@@ -1,0 +1,55 @@
+name: build-windows
+
+on:
+  workflow_dispatch: {}
+  push:
+    branches: [ main, master ]
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Locate project
+        shell: pwsh
+        run: |
+          if (Test-Path 'crsed-console.vcxproj') {
+            Add-Content -Path $env:GITHUB_ENV -Value "PROJ_DIR=."
+            Write-Host "project at repo root"
+          } elseif (Test-Path 'crsed-console\crsed-console.vcxproj') {
+            Add-Content -Path $env:GITHUB_ENV -Value "PROJ_DIR=crsed-console"
+            Write-Host "project at crsed-console/ subdir"
+          } else {
+            throw "crsed-console.vcxproj not found - did the upload keep it at repo root?"
+          }
+
+      - name: Setup MSBuild
+        uses: microsoft/setup-msbuild@v2
+
+      - name: Build Release x64
+        shell: pwsh
+        run: |
+          $proj = Join-Path $env:PROJ_DIR 'crsed-console.vcxproj'
+          Write-Host "building $proj"
+          msbuild $proj /p:Configuration=Release /p:Platform=x64 /m /v:minimal
+          if ($LASTEXITCODE -ne 0) { throw "msbuild failed with exit code $LASTEXITCODE" }
+
+      - name: Collect artifact
+        shell: pwsh
+        run: |
+          $exe = Join-Path $env:PROJ_DIR 'bin\Release\crsed-console.exe'
+          if (-not (Test-Path $exe)) { throw "missing output: $exe" }
+          New-Item -ItemType Directory -Force -Path out | Out-Null
+          Copy-Item $exe 'out\crsed-console.exe'
+          Get-Item 'out\crsed-console.exe' | Select-Object Name, Length
+
+      - name: Upload crsed-console.exe
+        uses: actions/upload-artifact@v4
+        with:
+          name: crsed-console-x64
+          path: out/crsed-console.exe
+          if-no-files-found: error
